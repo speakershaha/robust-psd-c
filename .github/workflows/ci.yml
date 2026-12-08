@@ -1,0 +1,61 @@
+name: C99 validation
+
+on: [push, pull_request]
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        sanitize: ['OFF', 'ON']
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRPSD_SANITIZE=${{ matrix.sanitize }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: CTest
+        run: ctest --test-dir build --output-on-failure
+      - uses: actions/setup-python@v5
+        if: matrix.cc == 'gcc' && matrix.sanitize == 'OFF'
+        with:
+          python-version: '3.12'
+      - name: Standalone golden comparison
+        if: matrix.cc == 'gcc' && matrix.sanitize == 'OFF'
+        run: |
+          python -m pip install numpy scipy
+          python tests/golden/compare.py --lib build/librpsd.so --mode standalone --seeds 10000:10008 --json-out build/golden.json
+
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Standalone golden comparison
+        run: |
+          python -m pip install numpy scipy
+          python tests/golden/compare.py --lib build/Release/rpsd.dll --mode standalone --seeds 10000:10008 --json-out build/golden.json
+
+  windows-mingw:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure

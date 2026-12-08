@@ -1,0 +1,17 @@
+/build/
+__pycache__/
+*.py[cod]
+*.a
+*.dll
+*.dll.a
+*.dylib
+*.exe
+*.exp
+*.ilk
+*.lib
+*.o
+*.obj
+*.pdb
+*.so
+*.so.*
+*.su
