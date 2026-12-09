@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/speakershaha/robust-psd-c/actions/workflows/ci.yml/badge.svg)](https://github.com/speakershaha/robust-psd-c/actions/workflows/ci.yml) [![许可证 MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) ![C99](https://img.shields.io/badge/standard-C99-blue.svg) ![核心零堆分配](https://img.shields.io/badge/core-zero%20heap-green.svg)
 
-`robust-psd-c` v0.1.0 从流式样本组成的有限记录中估计单边功率谱密度（PSD）。配套研究仓库提供 Python 估计器和实验流程。本项目将这些算法移植到 C99，增加了大小有界的调用方工作区、采样序号约定，以及供 Python 验证使用的定宽 ABI。[robust-psd-bench](https://github.com/speakershaha/robust-psd-bench)
+`robust-psd-c` v0.2.0 从流式样本组成的有限记录中估计单边功率谱密度（PSD）。配套研究仓库提供 Python 估计器和实验流程。本项目将这些算法移植到 C99，增加了大小有界的调用方工作区、采样序号约定，以及供 Python 验证使用的定宽 ABI。[robust-psd-bench](https://github.com/speakershaha/robust-psd-bench)
 
 ## 数据流
 
@@ -27,7 +27,7 @@ Blind MAD-Schwock 在加窗能量的对数上识别高能帧，以标记比例�
 
 ## RAM 与内存分配
 
-在 x86-64 Windows 上使用 GCC 16.2.0 实测，配置为 `N = 256`、`hop = 128`、`Kmax = 63`。工作区可以是静态字节数组。输出行是调用方请求相应结果时所需的空间。估算设备 RAM 时还要计入输入缓冲、应用状态及整条调用链的栈占用。
+v0.1.0 基线在 x86-64 Windows 上使用 GCC 16.2.0 实测，配置为 `N = 256`、`hop = 128`、`Kmax = 63`。工作区可以是静态字节数组。输出行是调用方请求相应结果时所需的空间。估算设备 RAM 时还要计入输入缓冲、应用状态及整条调用链的栈占用。
 
 | 区域 | 字节 |
 | --- | ---: |
@@ -52,7 +52,7 @@ Blind MAD-Schwock 在加窗能量的对数上识别高能帧，以标记比例�
 
 ## 主机计时
 
-环境为 Intel Core Ultra 9 275HX、Windows x86-64、MSYS2 UCRT64 GCC 16.2.0，编译选项为 `-std=c99 -Wall -Wextra -Werror -pedantic -O2 -ffp-contract=off`。帧配置与 RAM 表一致，`fs = 1024 Hz`。本次运行计量 120 条记录，预热 5 条。逐帧查询覆盖记录从短到长的全过程。记录末查询从新建且未缓存查询结果的记录开始。
+v0.1.0 基线的环境为 Intel Core Ultra 9 275HX、Windows x86-64、MSYS2 UCRT64 GCC 16.2.0，编译选项为 `-std=c99 -Wall -Wextra -Werror -pedantic -O2 -ffp-contract=off`。帧配置与 RAM 表一致，`fs = 1024 Hz`。本次运行计量 120 条记录，预热 5 条。逐帧查询覆盖记录从短到长的全过程。记录末查询从新建且未缓存查询结果的记录开始。
 
 | 操作 | 测量次数 | P50 (µs) | P95 (µs) | P99 (µs) |
 | --- | ---: | ---: | ---: | ---: |
@@ -69,7 +69,7 @@ Blind MAD-Schwock 在加窗能量的对数上识别高能帧，以标记比例�
 
 ## Python ↔ C99 黄金比对
 
-Q1 使用保留的测试种子 `30000:30128`（右端不含），覆盖 128 个种子、9 个工况和 1,152 条生成记录。`L` 为注入突发的样本长度，`L = 0` 为干净对照。三种估计器都经过批处理、逐样本、随机分块和整帧四条路径比对，四条 C 路径输出的 PSD 逐位一致。频带指标先计算 C 和 Python 各自对参考 PSD 在 64–448 Hz 内的 dB 平均绝对误差，再取两者差值的绝对值。
+v0.1.0 的 x86-64 Q1 比对使用保留的测试种子 `30000:30128`（右端不含），覆盖 128 个种子、9 个工况和 1,152 条生成记录。`L` 为注入突发的样本长度，`L = 0` 为干净对照。三种估计器都经过批处理、逐样本、随机分块和整帧四条路径比对，四条 C 路径输出的 PSD 逐位一致。频带指标先计算 C 和 Python 各自对参考 PSD 在 64–448 Hz 内的 dB 平均绝对误差，再取两者差值的绝对值。
 
 | Q1 工况 L | 最大频点误差 (dB) | 最大频带 MAE 差值 (dB) | 掩码一致率 | 最大 Δp̂ |
 | ---: | ---: | ---: | ---: | ---: |
@@ -98,6 +98,84 @@ Q1 每个工况汇总 1,536 次 PSD 比较和 96,768 次掩码位比较。计入
 
 测试台从 `WARMUP` 开始，新标记帧或削顶元数据触发 `ALARM`，连续三帧通过检查后进入 `TRACKING`。断流使测试台回到 `WARMUP`。`manifest.json` 记录配置与测试结果，`events.csv` 记录每次操作、返回状态、状态迁移、帧数及遥测数据。
 
+## ARM Cortex-M4F 交叉编译与 QEMU 实跑验证
+
+CI 第 48245298361 次运行对应提交 `a4d2b8df548c64a212e68763b58225b522540157`，使用 `arm-none-eabi-gcc (15:14.2.rel1-1) 14.2.1 20241119` 和 `QEMU emulator version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.4)`。[CI 运行记录](https://github.com/speakershaha/robust-psd-c/actions/runs/48245298361)
+
+C99 编译选项为 `-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -Os -ffunction-sections -fdata-sections -Wall -Wextra -Werror -pedantic -ffp-contract=off`。固件沿用相同目标选项，链接时使用 `-nostartfiles --specs=nosys.specs -Wl,--gc-sections -Wl,--wrap=__errno -T embedded/mps2_an386.ld`。[CMake 工具链](cmake/arm-none-eabi-cortex-m4.cmake) · [构建配置](CMakeLists.txt)
+
+`librpsd_static.a` 各目标文件的节大小如下，单位为字节。Berkeley 格式的 `text` 列统计这些目标文件中 `.text` 和 `.text.*` 的代码字节数。
+
+| 静态库成员 | `text` | `.rodata` | `.isr_vector` | `.ARM.exidx` | `.data` | `.bss` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `rpsd.c.obj` | 1,754 | 0 | 0 | 0 | 0 | 0 |
+| `ring.c.obj` | 550 | 0 | 0 | 0 | 0 | 0 |
+| `fft_radix2.c.obj` | 518 | 0 | 0 | 0 | 0 | 0 |
+| `periodogram.c.obj` | 736 | 0 | 0 | 0 | 0 | 0 |
+| `welch.c.obj` | 672 | 0 | 0 | 0 | 0 | 0 |
+| `blind_mad.c.obj` | 808 | 0 | 0 | 0 | 0 | 0 |
+| `abi.c.obj` | 592 | 0 | 0 | 0 | 0 | 0 |
+| **静态库合计** | **5,630** | **0** | **0** | **0** | **0** | **0** |
+
+`rpsd_cm4_size_verify.elf` 的配置为 `N = 256`、`hop = 128`、`Kmax = 63`、`fs = 1024 Hz`，链接了三种估计器以及 `rpsd_get_mask`、`rpsd_get_stats` 和 `rpsd_reset`，无半主机或 stdio 依赖。下表取自 SysV 格式的 `size -A`，单位为字节。[体积验证固件](embedded/cm4_size_verify.c)
+
+| 存储区域 | ELF 节 | 字节 |
+| --- | --- | ---: |
+| Flash | `.isr_vector` | 64 |
+| Flash | `.text` | 15,440 |
+| Flash | `.rodata` | 513 |
+| Flash | `.ARM.exidx` | 8 |
+| **Flash 各节合计** | **Berkeley `text`** | **16,025** |
+| 静态 SRAM | `.data` | 0 |
+| 静态 SRAM | `.bss` | 79,740 |
+| **静态 SRAM 合计** | **`.data` + `.bss`** | **79,740** |
+
+Berkeley 格式的 `dec` 合计为 95,765 B。`.bss` 包含调用方的 76,583 B 静态工作区数组、2,048 B 输入缓冲、1,032 B PSD 输出、63 B 掩码、8 B `volatile` 结果变量、4 B 裸机 `errno` 及对齐填充。栈占用另计。
+
+静态库去掉 `abi.c.obj` 后，核心 C API 的 `text` 为 5,038 B。链接后的 `.text` 为 15,440 B，主要原因是 `fpv4-sp-d16` 只加速单精度 `float`，binary64 `double` 需要 `__aeabi_d*` 软浮点辅助函数及双精度 `libm` 例程（`cos`、`sin`、`sqrt`、`log`、`fma`、`frexp`、`ldexp`、`fmin`、`fmax`）。固件和启动代码也计入链接后的体积。`arm-none-eabi-nm -u` 确认静态库对 `malloc`、`calloc`、`realloc`、`free` 的符号引用为零。
+
+`rpsd_cm4_qemu_test.elf` 在 `mps2-an386` 上用原生半主机运行，六项检查全部通过，退出码为 0。检查包括启动时初始化 `.data` 和 `.bss`、`N = 64` 的干净余弦、`N = 256` 的干净多频信号、突发掩码与抑制、次正规数下溢回归，以及流式断流、序号、削顶和重置。突发样例的掩码逐位一致（按帧序为 `001000010000010`），`flagged = 3`、`p_hat = 0.2`、`n_clean = 12`，所测频点相对均值 Welch 的突发抑制超过 100 倍。下溢样例输入 `2^-600`，得到精确 PSD `2^-178`。主机 `test_unit` 在 GCC、Clang、MSVC 和 MinGW 上复用其中五项检查，近似数值比对的相对容差为 `1e-12`。[共享检查](embedded/cm4_golden_checks.h)
+
+```sh
+arm-none-eabi-gcc --version
+qemu-system-arm --version
+cmake -S . -B build/cortex-m4 \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/arm-none-eabi-cortex-m4.cmake \
+  -DRPSD_BUILD_EMBEDDED_VERIFY=ON -DRPSD_BUILD_SHARED=OFF \
+  -DRPSD_BUILD_BENCH=OFF -DBUILD_TESTING=OFF
+cmake --build build/cortex-m4 --parallel
+arm-none-eabi-nm -u build/cortex-m4/librpsd_static.a
+arm-none-eabi-size --format=berkeley build/cortex-m4/librpsd_static.a
+arm-none-eabi-size -A build/cortex-m4/librpsd_static.a
+arm-none-eabi-size --format=berkeley build/cortex-m4/rpsd_cm4_size_verify.elf
+arm-none-eabi-size -A build/cortex-m4/rpsd_cm4_size_verify.elf
+timeout 30 qemu-system-arm -M mps2-an386 -cpu cortex-m4 -nographic \
+  -semihosting-config enable=on,target=native -kernel build/cortex-m4/rpsd_cm4_qemu_test.elf
+```
+
+## 100k 属性与模糊压力测试
+
+CI 第 48245298361 次运行使用默认种子 `0x5250534456303230`，执行 100,000 个用例及 1,740,906 次 API 调用，其中 1,006,319 次被接受、734,587 次被拒绝。查询成功时验证 PSD 有限且非负、掩码位有效。测试还检查缓冲区边界哨兵，在拒绝时逐字节比对工作区和带哨兵的输出缓冲快照。[模糊测试](tests/fuzz/test_fuzz.c) · [CI 运行记录](https://github.com/speakershaha/robust-psd-c/actions/runs/48245298361)
+
+| 类别 | 用例数 |
+| --- | ---: |
+| 非有限值与带符号零 | 14,286 |
+| 数值边界 | 14,286 |
+| 全零帧和直流帧 | 14,286 |
+| 掉样与序号 | 14,286 |
+| ADC 削顶与标志 | 14,286 |
+| 原生 API 校验 | 14,285 |
+| ABI v1 校验 | 14,285 |
+| **合计** | **100,000** |
+
+Linux 启用 ASan 和 UBSan（`-fsanitize=address,undefined -fno-sanitize-recover=all`）时，GCC 用时 2.10 s，Clang 用时 1.14 s，均通过，未报告崩溃或 sanitizer 错误。无插桩的 Linux GCC、Clang 和 Windows MSVC、MinGW 任务也通过了 `test_fuzz`。
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRPSD_SANITIZE=ON
+cmake --build build --target test_fuzz --parallel
+./build/test_fuzz --seed 0x5250534456303230 --iters 100000
+```
+
 ## 构建与复现
 
 ```sh
@@ -106,7 +184,7 @@ cmake --build build/cmake --config Release --parallel
 ctest --test-dir build/cmake -C Release --output-on-failure
 ```
 
-CI 工作流配置了严格警告模式下的 GCC、Clang 和 MSVC 任务。Linux 的 GCC 和 Clang 还会启用 ASan、UBSan 运行原生测试。Python 比对使用无 sanitizer 插桩的共享库。
+CI 工作流共七个任务。Linux 的 GCC 和 Clang 分别运行无插桩和启用 ASan、UBSan 的原生测试，其中包括 `test_fuzz`。Windows 运行 MSVC 和 MinGW，`arm-cortex-m4` 交叉编译固件、审计静态库并运行 QEMU 检查。Python 比对使用无 sanitizer 插桩的共享库。[CI 工作流](.github/workflows/ci.yml)
 
 在 MSYS2 UCRT64 shell 中直接构建并生成报告
 

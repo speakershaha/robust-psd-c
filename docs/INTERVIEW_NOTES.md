@@ -1,6 +1,6 @@
 # robust-psd-c 面试笔记
 
-可以用一句话开场：“我把 Python 研究仓库里的三个 PSD 估计器移植到了 C99，让设备调用方自己控制 RAM，并用数值比对和软件故障注入核验流式行为。”下面的实测值取自 v0.1.0 修复后的 Windows x86-64 构建。基准使用 Intel Core Ultra 9 275HX 和 GCC 16.2.0。完整配置与复现命令见 [中文 README](../README_CN.md)。
+可以用一句话开场：“我把 Python 研究仓库里的三个 PSD 估计器移植到了 C99，让设备调用方自己控制 RAM，并用数值比对和软件故障注入核验流式行为。”主机实测值取自 v0.1.0 修复后的 Windows x86-64 构建。基准使用 Intel Core Ultra 9 275HX 和 GCC 16.2.0。v0.2.0 增加了 Cortex-M4F 交叉编译与 QEMU 实跑，以及 10 万次属性与模糊测试的 ASan、UBSan 验证。完整配置与复现命令见 [中文 README](../README_CN.md)。
 
 ## 四个核心原理
 
@@ -31,7 +31,7 @@ C 里的基 2 FFT 用预计算旋转因子。Python 参考走 SciPy FFT、NumPy 
 
 在污染样本主要落到功率分布上尾的近似下，全样本中位数大致落在干净分布的 $q=0.5/(1-p)$ 处。实现将 $p$ 封顶为 0.45，用估计干净帧数和这个分位点，求单位均值指数分布的有限样本阶次统计量期望。分位点落在两个秩之间时按比例插值，得到因子 $B$。指数分布的功率刻度随均值成比例变化，所以最后每个频点取**全部帧**的中位数再除以 $B$。一帧总能量高，有可能只污染了部分频带。直接删除整帧会丢掉其中其他频带的信息，而且会让漏标和误标直接决定哪些样本进入估计。校正依赖上尾污染近似和可辨识的干净中心，达到 50% 污染时应慎用。[检测与校正实现](../src/blind_mad.c) · [Welch 汇总](../src/welch.c)
 
-## 八道追问
+## 十二道追问
 
 ### 1. 为什么禁用 `malloc`？工作区起始地址没有按 8 字节对齐怎么办？
 
@@ -96,3 +96,35 @@ C 里的基 2 FFT 用预计算旋转因子。Python 参考走 SciPy FFT、NumPy 
 **口述答题骨架**　“用标准 C 数学和定宽整数，所有随配置变化的数组都放在工作区，省掉 VLA。GCC/Clang 开启 `-Werror`，MSVC 开启 `/W4 /WX`。头文件用 `RPSD_API` 管理 Windows 导入导出和 GCC 默认可见性。ABI v1 用定宽状态码、尺寸和序号，句柄不透明，Python 显式声明 `argtypes` 和 `restype`，先核对 ABI 版本。报告 Windows 实测和 Linux CI 配置时分别说清证据来源。”
 
 **本项目实测佐证**　GCC 16.2.0 和 MSVC 19.52.37029 都通过严格警告构建、原生单元测试、HIL 和 `ctypes` standalone 比对。两份 DLL 的 standalone 最大频点误差均为 `3.37514613e-14 dB`。[构建配置](../CMakeLists.txt) · [ABI v1](../include/rpsd_abi.h) · [Python 绑定](../tests/golden/compare.py)
+
+### 9. ARM Cortex-M4 交叉编译工具链怎么配？`-ffunction-sections` 和 `-Wl,--gc-sections` 起什么作用？
+
+**面试官真正在考什么**　能否从 CMake 的编译探测讲到裸机链接，以及区分静态库成员提取和链接器按节回收。
+
+**口述答题骨架**　“工具链把 `CMAKE_SYSTEM_NAME` 设为 `Generic`，使用 `arm-none-eabi-gcc`，并通过 `CMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY` 让编译器探测只生成静态库，省去探测阶段对裸机启动代码和内存布局的依赖。`--specs=nosys.specs` 提供无操作系统环境所需的系统调用桩，`-nostartfiles` 让固件用自己的启动代码，`mps2_an386.ld` 指定入口、向量表和 Flash、SRAM 布局。`-ffunction-sections` 和 `-fdata-sections` 将函数和数据拆到 `.text.<fn>`、`.data.<sym>` 等独立输入节。链接器只从归档提取满足引用的成员，再用 `--gc-sections` 从入口和保留节追踪引用，回收已提取成员中不可达的节。固件不调用 ABI v1，`abi.c.obj` 因此无需提取。未用的 libc、libm 例程也可以在成员提取或节回收阶段剔除。”
+
+**本项目实测佐证**　`librpsd_static.a` 的 Berkeley `text` 为 5,630 B，其中 `abi.c.obj` 占 592 B。`rpsd_cm4_size_verify.elf` 的 Flash 各节合计 16,025 B，包含固件、启动代码和链接到的运行时依赖。[CMake 工具链](../cmake/arm-none-eabi-cortex-m4.cmake) · [构建配置](../CMakeLists.txt) · [CI 48245298361](https://github.com/speakershaha/robust-psd-c/actions/runs/48245298361)
+
+### 10. 嵌入式 ELF 里的 `.text`、`.rodata`、`.data`、`.bss` 分别存在哪里？上电启动时怎么搬运？
+
+**面试官真正在考什么**　是否能用加载地址（LMA）和运行地址（VMA）解释 Flash、SRAM 和复位流程。
+
+**口述答题骨架**　“`.isr_vector`、`.text`、`.rodata` 和 `.ARM.exidx` 的 VMA 和 LMA 都在 Flash。`.data` 的初始化映像在 Flash，运行地址在 SRAM。硬件从向量表取初始栈指针 `_estack` 和复位入口，栈从 SRAM 顶部向低地址增长。启动代码从 `_sidata` 把 `.data` 初值复制到 SRAM 的 `_sdata` 至 `_edata`，再把 `_sbss` 至 `_ebss` 清零。`.bss` 在链接脚本中标为 `NOLOAD`，只为运行分配 SRAM，Flash 无需存放等长的零。初始化完成后进入 `main`。”
+
+**本项目实测佐证**　`arm-none-eabi-size -A rpsd_cm4_size_verify.elf` 报告 `.isr_vector` 64 B、`.text` 15,440 B、`.rodata` 513 B、`.ARM.exidx` 8 B、`.data` 0 B、`.bss` 79,740 B。另一个 QEMU 固件同时放入已初始化和零初始化的变量，以实跑核对两条启动路径。[链接脚本](../embedded/mps2_an386.ld) · [启动代码](../embedded/startup_cm4.c) · [CI 48245298361](https://github.com/speakershaha/robust-psd-c/actions/runs/48245298361)
+
+### 11. Cortex-M4F 的硬浮点（`-mfloat-abi=hard -mfpu=fpv4-sp-d16`）和软浮点有什么区别？为什么开了硬浮点还是链接了 `__aeabi_d*`？
+
+**面试官真正在考什么**　是否能分清调用约定、目标 FPU 支持的精度和启动时的硬件使能。
+
+**口述答题骨架**　“`soft` 用软件实现浮点运算，`softfp` 可以生成硬件浮点指令。两者采用相同的基础调用约定，浮点参数按规则经 `r0`–`r3` 或栈传递。`hard` 在适用的函数接口上以 `s0`–`s15`（也可成对表示为 `d0`–`d7`）传递浮点参数。硬浮点接口与基础调用约定不兼容，目标文件和库应选用匹配的 ABI。复位入口先在 `CPACR` 使能 CP10 和 CP11，再执行 `DSB`、`ISB`，之后才进入编译器生成的 C 代码。否则第一条使用 FPU 的指令可能在硬件和 QEMU 中触发 UsageFault，或在异常升级时触发 HardFault。`fpv4-sp-d16` 的算术只支持 32 位 `float`，64 位 `double` 仍要走软件辅助函数。保留 `double` 可以维持与 Python 参考的精度和动态范围。资源紧张时可以评估 `float` 加 CMSIS-DSP，并重新验证误差和掩码，或选择配有 `fpv5-d16` 的 Cortex-M7 来执行硬件双精度运算。”
+
+**本项目实测佐证**　`arm-none-eabi-nm -u` 显示归档引用 `__aeabi_dadd`、`__aeabi_dmul`、`__aeabi_ddiv` 和 `libm` 双精度例程。链接后的 `.text` 为 15,440 B，比 5,038 B 的核心 C API 归档代码多约 10 KB，差额包含软浮点、数学库和固件代码。v0.1.0 主机 Q1 的 SciPy 参考比对观察到 `10^-14 dB` 量级的差异。[启动代码](../embedded/startup_cm4.c) · [主机 Q1 比对](../README_CN.md#python--c99-黄金比对) · [CI 48245298361](https://github.com/speakershaha/robust-psd-c/actions/runs/48245298361)
+
+### 12. 已经有单元测试和无硬件 HIL 了，为什么还要做 10 万次模糊/属性压力测试（Fuzz + ASan/UBSan）？
+
+**面试官真正在考什么**　是否会针对大量输入与状态组合定义不变量，并用插桩定位可能静默发生的内存错误和未定义行为。
+
+**口述答题骨架**　“单元测试和软件 HIL 用有明确预期的样例核对算法、协议和告警状态机。属性与模糊测试用可复现的种子扩展输入、工作区偏移和状态序列的组合，覆盖 sNaN、次正规数、`-0.0`、`uint64_t` 序号回绕边界和 ABI 尺寸溢出。每次成功查询检查 PSD 有限且非负、掩码位有效。检查缓冲区哨兵，并在拒绝调用时逐字节核对工作区和被监控的输出。普通 Release 构建可能在一字节越界、有符号溢出或未对齐访问后看起来还在工作。ASan 捕获可检测的内存错误，UBSan 检查溢出和对齐等未定义行为，`-fno-sanitize-recover=all` 让检测到的错误立即使测试失败。”
+
+**本项目实测佐证**　默认种子 `0x5250534456303230` 执行 100,000 个用例、1,740,906 次 API 调用，其中 1,006,319 次被接受、734,587 次被拒绝。Linux GCC 和 Clang 的 ASan+UBSan 运行分别用时 2.10 s 和 1.14 s，均通过，未报告崩溃或 sanitizer 错误。[模糊测试](../tests/fuzz/test_fuzz.c) · [CI 48245298361](https://github.com/speakershaha/robust-psd-c/actions/runs/48245298361)

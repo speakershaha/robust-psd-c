@@ -4,7 +4,7 @@ English | [简体中文](README_CN.md)
 
 [![CI](https://github.com/speakershaha/robust-psd-c/actions/workflows/ci.yml/badge.svg)](https://github.com/speakershaha/robust-psd-c/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) ![C99](https://img.shields.io/badge/standard-C99-blue.svg) ![Zero heap](https://img.shields.io/badge/core-zero%20heap-green.svg)
 
-`robust-psd-c` v0.1.0 estimates one-sided power spectral density (PSD) from finite records of streamed samples. It is the C99 implementation companion to [robust-psd-bench](https://github.com/speakershaha/robust-psd-bench), which contains the Python research estimators and experimental protocols. The C library adds bounded caller-owned storage, a sample sequence contract, and a fixed-width ABI for Python validation.
+`robust-psd-c` v0.2.0 estimates one-sided power spectral density (PSD) from finite records of streamed samples. It is the C99 implementation companion to [robust-psd-bench](https://github.com/speakershaha/robust-psd-bench), which contains the Python research estimators and experimental protocols. The C library adds bounded caller-owned storage, a sample sequence contract, and a fixed-width ABI for Python validation.
 
 ## Data path
 
@@ -27,7 +27,7 @@ Blind MAD-Schwock uses the high-energy mask to estimate contamination from taper
 
 ## RAM and allocation
 
-Measured on x86-64 Windows using GCC 16.2.0 at `N = 256`, `hop = 128`, and `Kmax = 63`. The workspace can be a statically allocated byte array. The output rows apply when the caller requests those outputs. Input, application state, and call-chain stack usage also belong in a device RAM budget.
+The v0.1.0 baseline was measured on x86-64 Windows using GCC 16.2.0 at `N = 256`, `hop = 128`, and `Kmax = 63`. The workspace can be a statically allocated byte array. The output rows apply when the caller requests those outputs. Input, application state, and call-chain stack usage also belong in a device RAM budget.
 
 | Region | Bytes |
 | --- | ---: |
@@ -52,7 +52,7 @@ Measured on x86-64 Windows using GCC 16.2.0 at `N = 256`, `hop = 128`, and `Kmax
 
 ## Host timing
 
-Intel Core Ultra 9 275HX, Windows x86-64, MSYS2 UCRT64 GCC 16.2.0 with `-std=c99 -Wall -Wextra -Werror -pedantic -O2 -ffp-contract=off`. Geometry matches the RAM table at `fs = 1024 Hz`. This run used 120 measured records and 5 warm-up records. The per-frame query rows include queries as the record grows. Record-end queries start with a fresh, uncached record.
+The v0.1.0 baseline used an Intel Core Ultra 9 275HX, Windows x86-64, and MSYS2 UCRT64 GCC 16.2.0 with `-std=c99 -Wall -Wextra -Werror -pedantic -O2 -ffp-contract=off`. Geometry matches the RAM table at `fs = 1024 Hz`. This run used 120 measured records and 5 warm-up records. The per-frame query rows include queries as the record grows. Record-end queries start with a fresh, uncached record.
 
 | Operation | Measurements | P50 (µs) | P95 (µs) | P99 (µs) |
 | --- | ---: | ---: | ---: | ---: |
@@ -69,7 +69,7 @@ The accumulated DC checksum was `14.859298382380956`. These timings measure host
 
 ## Python ↔ C99 golden comparison
 
-Q1 used held-out test seeds `30000:30128` (end exclusive), with 128 seeds, 9 conditions, and 1,152 generated records. `L` is the injected burst length in samples, with `L = 0` denoting the clean control. The test compares all three estimators across batch, sample-by-sample, random blocks, and whole frames. The PSDs from the four C paths agreed bit for bit. The band metric is the absolute difference between the C and Python mean absolute dB errors against the reference PSD over 64–448 Hz.
+The v0.1.0 x86-64 Q1 comparison used held-out test seeds `30000:30128` (end exclusive), with 128 seeds, 9 conditions, and 1,152 generated records. `L` is the injected burst length in samples, with `L = 0` denoting the clean control. The test compares all three estimators across batch, sample-by-sample, random blocks, and whole frames. The PSDs from the four C paths agreed bit for bit. The band metric is the absolute difference between the C and Python mean absolute dB errors against the reference PSD over 64–448 Hz.
 
 | Q1 condition L | Max bin error (dB) | Max band MAE difference (dB) | Mask agreement | Max Δp̂ |
 | ---: | ---: | ---: | ---: | ---: |
@@ -98,6 +98,84 @@ The deterministic sensor harness passed on GCC and MSVC and wrote 287 event rows
 
 The harness starts in `WARMUP`, enters `ALARM` on a newly flagged frame or clipping metadata, and reaches `TRACKING` after three consecutive clear frames. A gap returns the harness to `WARMUP`. `manifest.json` summarizes geometry and outcomes. `events.csv` records each action, its status, the state transition, frame counts, and telemetry.
 
+## ARM Cortex-M4F cross-compilation & QEMU verification
+
+CI run 48245298361 at `a4d2b8df548c64a212e68763b58225b522540157` used `arm-none-eabi-gcc (15:14.2.rel1-1) 14.2.1 20241119` and `QEMU emulator version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.4)`. [CI run](https://github.com/speakershaha/robust-psd-c/actions/runs/48245298361)
+
+The C99 build uses `-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -Os -ffunction-sections -fdata-sections -Wall -Wextra -Werror -pedantic -ffp-contract=off`. The firmware link uses the same target options with `-nostartfiles --specs=nosys.specs -Wl,--gc-sections -Wl,--wrap=__errno -T embedded/mps2_an386.ld`. [CMake toolchain](cmake/arm-none-eabi-cortex-m4.cmake) · [Build configuration](CMakeLists.txt)
+
+`librpsd_static.a` contains the following section sizes in bytes. The Berkeley `text` column sums the code in `.text` and `.text.*` for these archive members.
+
+| Archive member | `text` | `.rodata` | `.isr_vector` | `.ARM.exidx` | `.data` | `.bss` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `rpsd.c.obj` | 1,754 | 0 | 0 | 0 | 0 | 0 |
+| `ring.c.obj` | 550 | 0 | 0 | 0 | 0 | 0 |
+| `fft_radix2.c.obj` | 518 | 0 | 0 | 0 | 0 | 0 |
+| `periodogram.c.obj` | 736 | 0 | 0 | 0 | 0 | 0 |
+| `welch.c.obj` | 672 | 0 | 0 | 0 | 0 | 0 |
+| `blind_mad.c.obj` | 808 | 0 | 0 | 0 | 0 | 0 |
+| `abi.c.obj` | 592 | 0 | 0 | 0 | 0 | 0 |
+| **Archive total** | **5,630** | **0** | **0** | **0** | **0** | **0** |
+
+`rpsd_cm4_size_verify.elf` uses `N = 256`, `hop = 128`, `Kmax = 63`, and `fs = 1024 Hz`. It links all three estimators, `rpsd_get_mask`, `rpsd_get_stats`, and `rpsd_reset` without semihosting or stdio. The SysV `size -A` section sizes are in bytes. [Size verification firmware](embedded/cm4_size_verify.c)
+
+| Memory | ELF section | Bytes |
+| --- | --- | ---: |
+| Flash | `.isr_vector` | 64 |
+| Flash | `.text` | 15,440 |
+| Flash | `.rodata` | 513 |
+| Flash | `.ARM.exidx` | 8 |
+| **Flash section total** | **Berkeley `text`** | **16,025** |
+| Static SRAM | `.data` | 0 |
+| Static SRAM | `.bss` | 79,740 |
+| **Static SRAM total** | **`.data` + `.bss`** | **79,740** |
+
+The Berkeley `dec` total is 95,765 B. The `.bss` contains a 76,583 B caller-owned workspace array, a 2,048 B input buffer, a 1,032 B PSD output, a 63 B mask, an 8 B volatile sink, a 4 B bare-metal `errno`, and alignment padding. Stack usage is additional.
+
+The core C API accounts for 5,038 B of archive `text` excluding `abi.c.obj`. The linked `.text` grows to 15,440 B in large part because `fpv4-sp-d16` accelerates single-precision `float` and binary64 `double` requires `__aeabi_d*` software helpers and double-precision `libm` routines (`cos`, `sin`, `sqrt`, `log`, `fma`, `frexp`, `ldexp`, `fmin`, `fmax`). The linked figure also includes firmware and startup code. `arm-none-eabi-nm -u` found zero references to `malloc`, `calloc`, `realloc`, or `free` in the archive.
+
+`rpsd_cm4_qemu_test.elf` passed six checks on `mps2-an386` with native semihosting and exited with code 0. It checked startup `.data` and `.bss`, a clean cosine at `N = 64`, a clean multi-tone at `N = 256`, burst masking and suppression, subnormal underflow, and stream discontinuity, sequence, clipping, and reset. The burst fixture matched all mask bits (`001000010000010` in frame order), `flagged = 3`, `p_hat = 0.2`, and `n_clean = 12`, with more than 100× suppression relative to Mean Welch at the checked bin. The underflow fixture with input `2^-600` produced the exact PSD `2^-178`. Host `test_unit` runs the five shared checks across GCC, Clang, MSVC, and MinGW, with relative tolerance `1e-12` for approximate numerical comparisons. [Shared checks](embedded/cm4_golden_checks.h)
+
+```sh
+arm-none-eabi-gcc --version
+qemu-system-arm --version
+cmake -S . -B build/cortex-m4 \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/arm-none-eabi-cortex-m4.cmake \
+  -DRPSD_BUILD_EMBEDDED_VERIFY=ON -DRPSD_BUILD_SHARED=OFF \
+  -DRPSD_BUILD_BENCH=OFF -DBUILD_TESTING=OFF
+cmake --build build/cortex-m4 --parallel
+arm-none-eabi-nm -u build/cortex-m4/librpsd_static.a
+arm-none-eabi-size --format=berkeley build/cortex-m4/librpsd_static.a
+arm-none-eabi-size -A build/cortex-m4/librpsd_static.a
+arm-none-eabi-size --format=berkeley build/cortex-m4/rpsd_cm4_size_verify.elf
+arm-none-eabi-size -A build/cortex-m4/rpsd_cm4_size_verify.elf
+timeout 30 qemu-system-arm -M mps2-an386 -cpu cortex-m4 -nographic \
+  -semihosting-config enable=on,target=native -kernel build/cortex-m4/rpsd_cm4_qemu_test.elf
+```
+
+## Property & fuzz stress testing
+
+The default seed `0x5250534456303230` exercised 100,000 cases and 1,740,906 API calls in CI run 48245298361, with 1,006,319 accepted and 734,587 rejected calls. Successful queries check that PSD values are finite and non-negative and mask bits are valid. The test checks guard canaries and compares snapshots of the workspace and guarded outputs byte for byte on rejection. [Fuzz test](tests/fuzz/test_fuzz.c) · [CI run](https://github.com/speakershaha/robust-psd-c/actions/runs/48245298361)
+
+| Category | Cases |
+| --- | ---: |
+| Nonfinite and signed zero | 14,286 |
+| Numeric boundaries | 14,286 |
+| Zero and DC frames | 14,286 |
+| Dropouts and sequence | 14,286 |
+| ADC clipping and flags | 14,286 |
+| Native validation | 14,285 |
+| ABI v1 validation | 14,285 |
+| **Total** | **100,000** |
+
+Linux ASan and UBSan (`-fsanitize=address,undefined -fno-sanitize-recover=all`) passed with GCC in 2.10 s and Clang in 1.14 s, with zero crashes or sanitizer findings. The unsanitized Linux GCC and Clang, Windows MSVC, and Windows MinGW jobs also passed `test_fuzz`.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRPSD_SANITIZE=ON
+cmake --build build --target test_fuzz --parallel
+./build/test_fuzz --seed 0x5250534456303230 --iters 100000
+```
+
 ## Build and reproduce
 
 ```sh
@@ -106,7 +184,7 @@ cmake --build build/cmake --config Release --parallel
 ctest --test-dir build/cmake -C Release --output-on-failure
 ```
 
-The CI workflow defines strict GCC, Clang, and MSVC jobs. Linux GCC and Clang also run native tests with ASan and UBSan. The Python comparison uses an unsanitized shared library.
+The CI workflow has seven jobs. Linux GCC and Clang each run with sanitizers off and on, including `test_fuzz` under ASan and UBSan. Windows runs MSVC and MinGW, and `arm-cortex-m4` cross-builds the firmware, audits the archive, and runs the QEMU checks. The Python comparison uses an unsanitized shared library. [CI workflow](.github/workflows/ci.yml)
 
 Direct build and artifact generation in an MSYS2 UCRT64 shell
 
