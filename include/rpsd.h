@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 #define RPSD_VERSION_MAJOR 0
-#define RPSD_VERSION_MINOR 1
+#define RPSD_VERSION_MINOR 2
 #define RPSD_VERSION_PATCH 0
 
 typedef enum {

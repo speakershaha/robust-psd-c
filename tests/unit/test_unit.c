@@ -1,5 +1,6 @@
 #include "rpsd.h"
 #include "rpsd_abi.h"
+#include "cm4_golden_checks.h"
 
 #include <fenv.h>
 #include <float.h>
@@ -308,13 +309,24 @@ static void floating_point_boundaries(void)
     }
 }
 
+static void print_golden_message(const char *message)
+{
+    fputs(message, stdout);
+}
+
 int main(void)
 {
+    const char *failure;
     geometry_and_workspace();
     lifecycle_and_atomicity();
     spectra_and_bias();
     numeric_range_and_sequence_limit();
     floating_point_boundaries();
+    failure = cm4_golden_checks(print_golden_message);
+    if (failure) {
+        fputs(failure, stderr);
+        return EXIT_FAILURE;
+    }
     puts("unit: PASS (geometry, workspace, lifecycle, atomicity, spectra, MAD bias, float limits)");
     return 0;
 }

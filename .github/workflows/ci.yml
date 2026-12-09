@@ -19,7 +19,7 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
       - name: CTest
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure -V
       - uses: actions/setup-python@v5
         if: matrix.cc == 'gcc' && matrix.sanitize == 'OFF'
         with:
@@ -59,3 +59,39 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure
+
+  arm-cortex-m4:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install and identify ARM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+          arm-none-eabi-gcc --version
+          qemu-system-arm --version
+      - name: Cross-build Cortex-M4F firmware
+        run: |
+          cmake -S . -B build-cm4 \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/arm-none-eabi-cortex-m4.cmake \
+            -DRPSD_BUILD_EMBEDDED_VERIFY=ON -DRPSD_BUILD_SHARED=OFF \
+            -DRPSD_BUILD_BENCH=OFF -DBUILD_TESTING=OFF
+          cmake --build build-cm4 --parallel
+      - name: Audit allocator dependencies
+        run: |
+          arm-none-eabi-nm -u build-cm4/librpsd_static.a > build-cm4/undefined-symbols.txt
+          cat build-cm4/undefined-symbols.txt
+          if grep -Eq '[[:space:]](malloc|calloc|realloc|free)$' build-cm4/undefined-symbols.txt; then
+            echo 'Unexpected heap allocation dependency in the static library'
+            exit 1
+          fi
+      - name: Measure archive and firmware
+        run: |
+          arm-none-eabi-size --format=berkeley build-cm4/librpsd_static.a
+          arm-none-eabi-size -A build-cm4/librpsd_static.a
+          arm-none-eabi-size --format=berkeley build-cm4/rpsd_cm4_size_verify.elf
+          arm-none-eabi-size -A build-cm4/rpsd_cm4_size_verify.elf
+      - name: Run shared golden checks on QEMU
+        run: |
+          timeout 30 qemu-system-arm -M mps2-an386 -cpu cortex-m4 -nographic \
+            -semihosting-config enable=on,target=native -kernel build-cm4/rpsd_cm4_qemu_test.elf
