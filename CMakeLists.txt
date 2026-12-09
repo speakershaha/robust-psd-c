@@ -88,7 +88,7 @@ if(RPSD_BUILD_EMBEDDED_VERIFY)
         set_target_properties(${target} PROPERTIES SUFFIX ".elf" LINK_DEPENDS "${linker_script}")
         target_link_libraries(${target} PRIVATE rpsd_static)
         target_link_options(${target} PRIVATE -nostartfiles --specs=nosys.specs
-            -Wl,--gc-sections -T "${linker_script}")
+            -Wl,--gc-sections -Wl,--wrap=__errno -T "${linker_script}")
     endforeach()
     target_compile_definitions(rpsd_cm4_qemu_test PRIVATE RPSD_QEMU_SEMIHOSTING=1)
 endif()

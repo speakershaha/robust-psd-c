@@ -8,6 +8,14 @@ extern uint32_t _estack, _sidata[], _sdata[], _edata[], _sbss[], _ebss[];
 int main(void);
 void Reset_Handler(void);
 
+/* libm can report errors in this single-threaded firmware without linking
+ * newlib's reentrancy state and its stdio dependencies. */
+int *__wrap___errno(void)
+{
+    static int math_errno;
+    return &math_errno;
+}
+
 static __attribute__((noreturn)) void stop(const char *message)
 {
 #ifdef RPSD_QEMU_SEMIHOSTING
